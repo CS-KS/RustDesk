@@ -1,0 +1,9 @@
+---
+# 00-installer/Installer.yaml
+# Thin wrapper: imports playbooks and lets --tags control what executes.
+
+- import_playbook: ../01-docker/dockerinstall.yaml
+  tags: [docker]
+
+- import_playbook: ../rustdesk/rustdesk.yaml
+  tags: [rustdesk]

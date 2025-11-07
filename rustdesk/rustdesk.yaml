@@ -1,0 +1,85 @@
+---
+# rustdesk/rustdesk.yaml
+# Deploy & configure RustDesk Server Pro (hbbs + hbbr) via Docker.
+# Usage: ansible-playbook 00-installer/Installer.yaml --tags rustdesk
+
+- name: Deploy RustDesk Server Pro
+  hosts: all
+  become: true
+  gather_facts: true
+  tags: [rustdesk]
+
+  vars:
+    # === Your settings ===
+    rustdesk_id_host: "ops-rustdesk-d.compusoft.com"        # ID (hbbs) FQDN (for your reference / docs)
+    rustdesk_relay_host: "ops-rustdesk-relay.compusoft.com" # Relay (hbbr) FQDN
+    rustdesk_key_pub: "pTB22Q2CNkOIUDuzgYxAfkPn4Fzf0Xbg5fVRp4l5UX8="
+    rustdesk_key_priv: "Vcj+8JDnIkkSZF4///d/1XzoRZjc96JpQqK3MIiwpV+lMHbZDYI2Q4hQO7OBjEB+Q+fgXN/RduDl9VGniXlRfw=="
+
+    # === Image / paths ===
+    rustdesk_image: "docker.io/rustdesk/rustdesk-server-pro:latest"
+    rustdesk_data_dir: "/opt/rustdesk-server-pro"   # persistent data (keys, DB, config)
+    rustdesk_tz: "UTC"
+
+    # Enforce encrypted clients only? Set to "1" to reject non-encrypted.
+    rustdesk_encrypted_only: "0"
+
+  tasks:
+    - name: Ensure RustDesk data directory exists
+      ansible.builtin.file:
+        path: "{{ rustdesk_data_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Pull RustDesk Server Pro image
+      community.docker.docker_image:
+        name: "{{ rustdesk_image }}"
+        source: pull
+
+    # hbbr = relay
+    - name: Run hbbr (relay) container
+      community.docker.docker_container:
+        name: "hbbr"
+        image: "{{ rustdesk_image }}"
+        command: "hbbr"
+        restart_policy: unless-stopped
+        state: started
+        volumes:
+          - "{{ rustdesk_data_dir }}:/root"
+        network_mode: "host"        # required for Pro licensing
+        env:
+          TZ: "{{ rustdesk_tz }}"
+          KEY_PUB: "{{ rustdesk_key_pub }}"
+          KEY_PRIV: "{{ rustdesk_key_priv }}"
+          ENCRYPTED_ONLY: "{{ rustdesk_encrypted_only }}"
+
+    # hbbs = rendezvous / ID
+    - name: Run hbbs (ID) container
+      community.docker.docker_container:
+        name: "hbbs"
+        image: "{{ rustdesk_image }}"
+        command: "hbbs"
+        restart_policy: unless-stopped
+        state: started
+        volumes:
+          - "{{ rustdesk_data_dir }}:/root"
+        network_mode: "host"        # required for Pro licensing
+        depends_on:
+          - hbbr
+        env:
+          TZ: "{{ rustdesk_tz }}"
+          # Point hbbs at the relay (include port 21117)
+          RELAY: "{{ rustdesk_relay_host }}:21117"
+          KEY_PUB: "{{ rustdesk_key_pub }}"
+          KEY_PRIV: "{{ rustdesk_key_priv }}"
+          ENCRYPTED_ONLY: "{{ rustdesk_encrypted_only }}"
+
+    - name: Show endpoints and key for client configuration
+      ansible.builtin.debug:
+        msg:
+          - "RustDesk ID server (hbbs): {{ rustdesk_id_host }}"
+          - "RustDesk Relay (hbbr):    {{ rustdesk_relay_host }}:21117"
+          - "Public key for clients:   {{ rustdesk_key_pub }}"
+          - "Web console (Pro):        http://{{ rustdesk_id_host }}:21114  (set up HTTPS separately if needed)"
